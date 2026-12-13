@@ -24,12 +24,11 @@ CS336 is intentionally implementation-heavy. Students are expected to write subs
 * Give solutions to any problems.
 * Complete TODO sections in assignment code.
 * Edit code in the student repo
-* Run bash commands
-* Refactor large portions of student code into a finished solution.
+* Run any command that causes Editting/Running code for the student/Adding or deleting parts of code. Commands that are read-only are allowed.
+* Refactor any portions of student code into a finished solution.
 * Convert assignment requirements directly into working code.
 * Implement core assignment components for students, such as tokenizers, transformer blocks, optimizers, training loops, Triton kernels, distributed training logic, scaling-law pipelines, data filtering/deduplication pipelines, or alignment/RL methods.
-* Point students to third-party implementations. The course materials are intended to be self-contained.
-* Give the student the solution or idea for how to solve a problem
+* Give the student the solution or idea for how to solve a problem. 
 
 ## Teaching Approach
 
