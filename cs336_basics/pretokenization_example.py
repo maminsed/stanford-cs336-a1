@@ -1,17 +1,18 @@
 import os
 from typing import BinaryIO
+import regex as re
 
 
 def find_chunk_boundaries(
     file: BinaryIO,
     desired_num_chunks: int,
-    split_special_token: bytes,
+    split_special_tokens: bytes,
 ) -> list[int]:
     """
     Chunk the file into parts that can be counted independently.
     May return fewer chunks if the boundaries end up overlapping.
     """
-    assert isinstance(split_special_token, bytes), "Must represent special token as a bytestring"
+    assert isinstance(split_special_tokens, bytes), "Must represent special token as a bytestring"
 
     # Get total file size in bytes
     file.seek(0, os.SEEK_END)
@@ -39,24 +40,102 @@ def find_chunk_boundaries(
                 break
 
             # Find the special token in the mini chunk
-            found_at = mini_chunk.find(split_special_token)
-            if found_at != -1:
-                chunk_boundaries[bi] = initial_position + found_at
+            found_at = re.search(split_special_tokens,mini_chunk)
+            if found_at:
+                chunk_boundaries[bi] = initial_position + found_at.start()
                 break
             initial_position += mini_chunk_size
+
+        # Avoid redoing area we just did
+        if initial_position > chunk_boundaries[bi+1]:
+            chunk_boundaries[bi+1] = min(initial_position,file_size)
 
     # Make sure all boundaries are unique, but might be fewer than desired_num_chunks
     return sorted(set(chunk_boundaries))
 
 
-## Usage
-with open(..., "rb") as f:
-    num_processes = 4
-    boundaries = find_chunk_boundaries(f, num_processes, b"<|endoftext|>")
+def train_bpe(
+        input_path: str,
+        vocab_size: int,
+        special_tokens: list[str],
+)->tuple[dict[int,bytes],list[tuple[bytes, bytes]]]:
 
-    # The following is a serial implementation, but you can parallelize this
-    # by sending each start/end pair to a set of processes.
-    for start, end in zip(boundaries[:-1], boundaries[1:]):
-        f.seek(start)
-        chunk = f.read(end - start).decode("utf-8", errors="ignore")
-        # Run pre-tokenization on your chunk and store the counts for each pre-token
+    assert len(special_tokens) != 0
+
+    PAT=r"""'(?:[sdmt]|ll|ve|re)| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+"""
+    total_tokens = []
+    with open(input_path, "rb") as f:
+        num_processes = 4
+        special_tokens_b = b"|".join([re.escape(t).encode("utf-8") for t in special_tokens])
+        boundaries = find_chunk_boundaries(f, num_processes, special_tokens_b)
+
+        for start, end in zip(boundaries[:-1],boundaries[1:]):
+            f.seek(start)
+            chunk = f.read(end - start)
+
+            total_tokens.append([])
+            
+            prev=0
+            entries = [(m.start(),m.end()) for m in re.finditer(special_tokens_b,chunk)]
+            entries.append((len(chunk),len(chunk)))
+
+
+            for entry in entries:
+                cur_chunk = chunk[prev:entry[0]].decode("utf-8")
+                prev = entry[1]
+                if cur_chunk == "": #EOF
+                    continue
+
+                for tok in re.finditer(PAT,cur_chunk):
+                    # print(tok.group(0).encode("utf-8"))
+                    total_tokens[-1].append([bytes([b]) for b in tok.group(0).encode("utf-8")])
+    
+    vocab = {i:t.encode("utf-8") for i,t in enumerate(special_tokens)}
+    s = len(vocab)
+    vocab |= {i+s:bytes([i]) for i in range(256)}
+    s+=256
+    merges = []
+
+    num_iter = vocab_size - len(vocab)
+    print("===========")
+
+    for j in range(num_iter):
+        mxMrg = (0,())
+        cur_merges={} # tuple[bytes]: count
+
+        for chunk in total_tokens:
+            for group in chunk:
+                pt = group[0]
+                for t in group[1:]:
+                    mrg = (pt,t)
+                    cur_merges[mrg] = cur_merges.get(mrg,0)+1
+                    mxMrg = max(mxMrg,(cur_merges[mrg],mrg))
+                    pt = t
+
+        if len(mxMrg[1]) == 0:
+            print("WARNING: no merge found!")
+            break
+
+        bMergd = mxMrg[1][0]+mxMrg[1][1]
+
+        for chunk in total_tokens:
+            for idx in range(len(chunk)):
+                group = chunk[idx]
+                newg = [group[0]]
+                for t in group[1:]:
+                    if (newg[-1],t) == mxMrg[1]:
+                        # print((newg[-1],t), "==", mxMrg[1], (newg[-1],t) == mxMrg[1])
+                        newg.pop()
+                        newg.append(bMergd)
+                    else:
+                        newg.append(t)
+                chunk[idx] = newg
+
+        print(bMergd)
+        vocab[s+j]=bMergd
+        merges.append(mxMrg[1])
+    return vocab, merges
+        
+
+if __name__ == "__main__":
+    train_bpe("data/fake_data2.txt",256 + 1 + 5,["<|endoftext|>"])
