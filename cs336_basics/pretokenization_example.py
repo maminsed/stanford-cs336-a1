@@ -2,6 +2,7 @@ import os
 from typing import BinaryIO
 import regex as re
 import time
+from collections import defaultdict
 
 def time_repr():
     return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
@@ -70,7 +71,7 @@ def train_bpe(
     print(f"[{time_repr()}] started at")
 
     PAT=r"""'(?:[sdmt]|ll|ve|re)| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+"""
-    total_tokens = []
+    freq_map = defaultdict(int)
     with open(input_path, "rb") as f:
         num_processes = 4
         special_tokens_b = b"|".join([re.escape(t).encode("utf-8") for t in special_tokens])
@@ -79,8 +80,6 @@ def train_bpe(
         for start, end in zip(boundaries[:-1],boundaries[1:]):
             f.seek(start)
             chunk = f.read(end - start)
-
-            total_tokens.append([])
             
             prev=0
             entries = [(m.start(),m.end()) for m in re.finditer(special_tokens_b,chunk)]
@@ -94,7 +93,8 @@ def train_bpe(
                     continue
 
                 for tok in re.finditer(PAT,cur_chunk):
-                    total_tokens[-1].append([bytes([b]) for b in tok.group(0).encode("utf-8")])
+                    key = tuple(bytes([b]) for b in tok.group(0).encode("utf-8"))
+                    freq_map[key]+=1
     
     vocab = {i:t.encode("utf-8") for i,t in enumerate(special_tokens)}
     s = len(vocab)
@@ -107,16 +107,20 @@ def train_bpe(
     merge_start_time = time.perf_counter()
     print(f"[{time_repr()}] batching done (s): {merge_start_time-start_time}")
 
+    total_tokens = [[] for _ in range(num_processes)]
+    for idx,(wrd,cnt) in enumerate(freq_map.items()):
+        total_tokens[idx % num_processes].append([wrd,cnt])
+
     for j in range(num_iter):
         mxMrg = (0,())
         cur_merges={} # tuple[bytes]: count
 
         for chunk in total_tokens:
-            for group in chunk:
-                pt = group[0]
-                for t in group[1:]:
+            for word,cnt in chunk:
+                pt = word[0]
+                for t in word[1:]:
                     mrg = (pt,t)
-                    cur_merges[mrg] = cur_merges.get(mrg,0)+1
+                    cur_merges[mrg] = cur_merges.get(mrg,0)+cnt
                     mxMrg = max(mxMrg,(cur_merges[mrg],mrg))
                     pt = t
 
@@ -128,15 +132,15 @@ def train_bpe(
 
         for chunk in total_tokens:
             for idx in range(len(chunk)):
-                group = chunk[idx]
-                newg = [group[0]]
-                for t in group[1:]:
+                wrd,cnt = chunk[idx]
+                newg = [wrd[0]]
+                for t in wrd[1:]:
                     if (newg[-1],t) == mxMrg[1]:
                         newg.pop()
                         newg.append(bMergd)
                     else:
                         newg.append(t)
-                chunk[idx] = newg
+                chunk[idx] = (newg,cnt)
 
 
         vocab[s+j]=bMergd
