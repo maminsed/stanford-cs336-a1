@@ -1,6 +1,10 @@
 import os
 from typing import BinaryIO
 import regex as re
+import time
+
+def time_repr():
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
 
 
 def find_chunk_boundaries(
@@ -61,6 +65,9 @@ def train_bpe(
 )->tuple[dict[int,bytes],list[tuple[bytes, bytes]]]:
 
     assert len(special_tokens) != 0
+    
+    start_time = time.perf_counter()
+    print(f"[{time_repr()}] started at")
 
     PAT=r"""'(?:[sdmt]|ll|ve|re)| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+"""
     total_tokens = []
@@ -87,7 +94,6 @@ def train_bpe(
                     continue
 
                 for tok in re.finditer(PAT,cur_chunk):
-                    # print(tok.group(0).encode("utf-8"))
                     total_tokens[-1].append([bytes([b]) for b in tok.group(0).encode("utf-8")])
     
     vocab = {i:t.encode("utf-8") for i,t in enumerate(special_tokens)}
@@ -97,7 +103,9 @@ def train_bpe(
     merges = []
 
     num_iter = vocab_size - len(vocab)
-    print("===========")
+
+    merge_start_time = time.perf_counter()
+    print(f"[{time_repr()}] batching done (s): {merge_start_time-start_time}")
 
     for j in range(num_iter):
         mxMrg = (0,())
@@ -124,18 +132,21 @@ def train_bpe(
                 newg = [group[0]]
                 for t in group[1:]:
                     if (newg[-1],t) == mxMrg[1]:
-                        # print((newg[-1],t), "==", mxMrg[1], (newg[-1],t) == mxMrg[1])
                         newg.pop()
                         newg.append(bMergd)
                     else:
                         newg.append(t)
                 chunk[idx] = newg
 
-        print(bMergd)
+
         vocab[s+j]=bMergd
         merges.append(mxMrg[1])
+    print(f"[{time_repr()}] finished. merging (s): {time.perf_counter()-merge_start_time} total (s): {time.perf_counter()-start_time}")
     return vocab, merges
         
 
 if __name__ == "__main__":
-    train_bpe("data/fake_data2.txt",256 + 1 + 5,["<|endoftext|>"])
+    vocab, merges = train_bpe("data/fake_data.txt", 400,["<|endoftext|>"])
+
+    for merge in merges:
+        print(merge)
