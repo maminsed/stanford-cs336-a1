@@ -2,7 +2,8 @@ import os
 from typing import BinaryIO
 import regex as re
 import time
-from collections import defaultdict
+from collections import defaultdict, Counter
+from multiprocessing import Queue, Process
 
 def time_repr():
     return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
@@ -23,6 +24,8 @@ def find_chunk_boundaries(
     file.seek(0, os.SEEK_END)
     file_size = file.tell()
     file.seek(0)
+    if split_special_tokens == b"" or desired_num_chunks == 1:
+        return [0,file_size]
 
     chunk_size = file_size // desired_num_chunks
 
@@ -58,14 +61,89 @@ def find_chunk_boundaries(
     # Make sure all boundaries are unique, but might be fewer than desired_num_chunks
     return sorted(set(chunk_boundaries))
 
+def calc_freq(chunk:list[list[bytes]]) -> Counter:
+    # mxMrg = (0,())
+    # cur_merges={} # tuple[bytes]: count
+    merges = Counter()
+
+    for word,cnt in chunk:
+        pt = word[0]
+        for t in word[1:]:
+            mrg = (pt,t)
+            # cur_merges[mrg] = cur_merges.get(mrg,0)+cnt
+            merges[mrg]+=cnt
+            # mxMrg = max(mxMrg,(cur_merges[mrg],mrg))
+            pt = t
+
+    return merges
+
+def merge(chunk,cmb:tuple[bytes,bytes],bMergd:bytes):
+
+    updated_counter = Counter()
+
+
+    for i in range(len(chunk)):
+        orig_word,count = chunk[i]
+        new_word = [orig_word[0]]
+        
+        for j in range(1,len(orig_word)):
+            if (new_word[-1],orig_word[j]) == cmb:
+                new_word.pop()
+                new_word.append(bMergd)
+
+                # to avoid duplicate removal/addition
+                next_will_update = (j <= len(orig_word)-3 and (orig_word[j+1],orig_word[j+2]) == cmb)
+
+                # Updating Counter: 
+                if j >= 2: # a, b, c
+                    updated_counter[(orig_word[j-2],orig_word[j-1])]-=count
+                if j <= len(orig_word)-2 and not next_will_update:
+                    updated_counter[(orig_word[j],orig_word[j+1])]-=count
+
+                if len(new_word) >= 2:
+                    updated_counter[(new_word[-2],bMergd)]+=count
+                if j <= len(orig_word)-2 and not next_will_update:    
+                    updated_counter[(bMergd,orig_word[j+1])]+=count
+
+            else:
+                new_word.append(orig_word[j])
+        
+        chunk[i] = (new_word,count)
+    return updated_counter
+
+def worker(
+        worker_id: int, 
+        chunk: list[tuple[list[bytes],int]], 
+        commands_queue: Queue, 
+        results_queue: Queue
+    ):
+
+    while True:
+        command,args = commands_queue.get()
+
+        if command == "merge":
+            cmb,bMergd = args
+            assert isinstance(cmb,tuple) and len(cmb) == 2
+            assert isinstance(bMergd,bytes)
+            
+            updated_counter = merge(chunk,cmb,bMergd)
+
+            results_queue.put((worker_id,"done",updated_counter))
+        elif command == "calculate":
+
+            initial_counter = calc_freq(chunk)
+
+            results_queue.put((worker_id,"done",initial_counter))
+        elif command == "stop":
+            break
 
 def train_bpe(
         input_path: str,
         vocab_size: int,
         special_tokens: list[str],
 )->tuple[dict[int,bytes],list[tuple[bytes, bytes]]]:
-
-    assert len(special_tokens) != 0
+    special_tokens = sorted(special_tokens,reverse=True,key=len) # Sort by length
+    num_processes = 4 if len(special_tokens) > 0 else 1
     
     start_time = time.perf_counter()
     print(f"[{time_repr()}] started at")
@@ -73,7 +151,6 @@ def train_bpe(
     PAT=r"""'(?:[sdmt]|ll|ve|re)| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+"""
     freq_map = defaultdict(int)
     with open(input_path, "rb") as f:
-        num_processes = 4
         special_tokens_b = b"|".join([re.escape(t).encode("utf-8") for t in special_tokens])
         boundaries = find_chunk_boundaries(f, num_processes, special_tokens_b)
 
@@ -82,7 +159,9 @@ def train_bpe(
             chunk = f.read(end - start)
             
             prev=0
-            entries = [(m.start(),m.end()) for m in re.finditer(special_tokens_b,chunk)]
+            entries = []
+            if special_tokens_b != b"":
+                entries = [(m.start(),m.end()) for m in re.finditer(special_tokens_b,chunk)]
             entries.append((len(chunk),len(chunk)))
 
 
@@ -101,8 +180,8 @@ def train_bpe(
     vocab |= {i+s:bytes([i]) for i in range(256)}
     s+=256
     merges = []
-
     num_iter = vocab_size - len(vocab)
+    assert num_iter >= 0
 
     merge_start_time = time.perf_counter()
     print(f"[{time_repr()}] batching done (s): {merge_start_time-start_time}")
@@ -111,40 +190,58 @@ def train_bpe(
     for idx,(wrd,cnt) in enumerate(freq_map.items()):
         total_tokens[idx % num_processes].append([wrd,cnt])
 
-    for j in range(num_iter):
-        mxMrg = (0,())
-        cur_merges={} # tuple[bytes]: count
+    commands_queue = [Queue() for _ in range(num_processes)]
+    results_queue = Queue()
 
-        for chunk in total_tokens:
-            for word,cnt in chunk:
-                pt = word[0]
-                for t in word[1:]:
-                    mrg = (pt,t)
-                    cur_merges[mrg] = cur_merges.get(mrg,0)+cnt
-                    mxMrg = max(mxMrg,(cur_merges[mrg],mrg))
-                    pt = t
-
-        if len(mxMrg[1]) == 0:
-            print("WARNING: no merge found!")
-            break
-
-        bMergd = mxMrg[1][0]+mxMrg[1][1]
-
-        for chunk in total_tokens:
-            for idx in range(len(chunk)):
-                wrd,cnt = chunk[idx]
-                newg = [wrd[0]]
-                for t in wrd[1:]:
-                    if (newg[-1],t) == mxMrg[1]:
-                        newg.pop()
-                        newg.append(bMergd)
-                    else:
-                        newg.append(t)
-                chunk[idx] = (newg,cnt)
+    del freq_map
+    workers = [
+        Process(target=worker, args=(idx,total_tokens[idx],commands_queue[idx], results_queue))
+            for idx in range(num_processes)
+        ]
+    
+    for idx in range(num_processes):
+        workers[idx].start()
+    
+    del total_tokens
 
 
-        vocab[s+j]=bMergd
-        merges.append(mxMrg[1])
+    for idx in range(num_processes):
+        commands_queue[idx].put(("calculate",None))
+
+    total_counter = Counter()
+
+    for idx in range(num_processes):
+        _,_,counter = results_queue.get()
+        total_counter.update(counter)
+    try:
+        for j in range(num_iter):
+
+            
+            mxMrg = max((total_counter[cmb],cmb) for cmb in total_counter) if total_counter else (0,())
+            if mxMrg[0] <= 0:
+                print("WARNING: no merge found!")
+                break
+
+            bMergd = mxMrg[1][0]+mxMrg[1][1]
+
+            for idx in range(num_processes):
+                commands_queue[idx].put(("merge",(mxMrg[1],bMergd)))
+
+            for idx in range(num_processes):
+                _,_,updated_counter = results_queue.get()
+                total_counter.update(updated_counter)
+
+            del total_counter[mxMrg[1]]
+
+            vocab[s+j]=bMergd
+            merges.append(mxMrg[1])
+    finally:
+        for idx in range(num_processes):
+            commands_queue[idx].put(("stop",None))
+
+        for idx in range(num_processes):
+            workers[idx].join()
+    
     print(f"[{time_repr()}] finished. merging (s): {time.perf_counter()-merge_start_time} total (s): {time.perf_counter()-start_time}")
     return vocab, merges
         
