@@ -62,17 +62,13 @@ def find_chunk_boundaries(
     return sorted(set(chunk_boundaries))
 
 def calc_freq(chunk:list[list[bytes]]) -> Counter:
-    # mxMrg = (0,())
-    # cur_merges={} # tuple[bytes]: count
     merges = Counter()
 
     for word,cnt in chunk:
         pt = word[0]
         for t in word[1:]:
             mrg = (pt,t)
-            # cur_merges[mrg] = cur_merges.get(mrg,0)+cnt
             merges[mrg]+=cnt
-            # mxMrg = max(mxMrg,(cur_merges[mrg],mrg))
             pt = t
 
     return merges
@@ -204,15 +200,20 @@ def train_bpe(
     
     del total_tokens
 
+    def get_initial_counter():
+        for idx in range(num_processes):
+            commands_queue[idx].put(("calculate",None))
 
-    for idx in range(num_processes):
-        commands_queue[idx].put(("calculate",None))
+        total_counter = Counter()
 
-    total_counter = Counter()
+        for idx in range(num_processes):
+            _,_,counter = results_queue.get()
+            total_counter.update(counter)
 
-    for idx in range(num_processes):
-        _,_,counter = results_queue.get()
-        total_counter.update(counter)
+        return total_counter
+
+    total_counter = get_initial_counter()
+    
     try:
         for j in range(num_iter):
 
@@ -229,9 +230,14 @@ def train_bpe(
 
             for idx in range(num_processes):
                 _,_,updated_counter = results_queue.get()
-                total_counter.update(updated_counter)
+                total_counter+=updated_counter
 
             del total_counter[mxMrg[1]]
+
+            # Testing:
+            ## filtering: 
+            # new_counter = get_initial_counter()
+            # assert new_counter == total_counter
 
             vocab[s+j]=bMergd
             merges.append(mxMrg[1])
@@ -247,7 +253,7 @@ def train_bpe(
         
 
 if __name__ == "__main__":
-    vocab, merges = train_bpe("data/fake_data.txt", 400,["<|endoftext|>"])
+    vocab, merges = train_bpe("data/fake_datal.txt", 400,["<|endoftext|>"])
 
     for merge in merges:
         print(merge)
