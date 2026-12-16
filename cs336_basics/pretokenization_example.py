@@ -61,24 +61,25 @@ def find_chunk_boundaries(
     # Make sure all boundaries are unique, but might be fewer than desired_num_chunks
     return sorted(set(chunk_boundaries))
 
-def calc_freq(chunk:list[list[bytes]]) -> Counter:
-    merges = Counter()
-
-    for word,cnt in chunk:
-        pt = word[0]
-        for t in word[1:]:
-            mrg = (pt,t)
-            merges[mrg]+=cnt
-            pt = t
-
-    return merges
-
-def merge(chunk,cmb:tuple[bytes,bytes],bMergd:bytes):
-
-    updated_counter = Counter()
+def calc_freq(chunk:list[list[bytes]]):
+    internal_counter = defaultdict(set)
+    res_counter = Counter() # defaultdict(int)
 
 
-    for i in range(len(chunk)):
+    for idx,(word,cnt) in enumerate(chunk):
+        for i in range(1,len(word)):
+            mrg = (word[i-1],word[i])
+            res_counter[mrg]+=cnt
+            internal_counter[mrg].add(idx)
+
+    return res_counter, internal_counter
+
+def merge(chunk,internal_mapping:defaultdict,cmb:tuple[bytes,bytes],bMergd:bytes):
+
+    updated_counter = Counter() # defaultdict(int)
+
+
+    for i in internal_mapping[cmb]:
         orig_word,count = chunk[i]
         new_word = [orig_word[0]]
         
@@ -92,19 +93,29 @@ def merge(chunk,cmb:tuple[bytes,bytes],bMergd:bytes):
 
                 # Updating Counter: 
                 if j >= 2: # a, b, c
-                    updated_counter[(orig_word[j-2],orig_word[j-1])]-=count
+                    prev_comb = (orig_word[j-2],orig_word[j-1])
+                    updated_counter[prev_comb]-=count
+                    # remove from internal_mapping[prev_comb] when nothings left?
                 if j <= len(orig_word)-2 and not next_will_update:
-                    updated_counter[(orig_word[j],orig_word[j+1])]-=count
+                    prev_comb = (orig_word[j],orig_word[j+1])
+                    updated_counter[prev_comb]-=count
+                    # remove from internal_mapping[prev_comb] when nothings left?
 
                 if len(new_word) >= 2:
-                    updated_counter[(new_word[-2],bMergd)]+=count
+                    new_comb = (new_word[-2],bMergd)
+                    updated_counter[new_comb]+=count
+                    internal_mapping[new_comb].add(i)
                 if j <= len(orig_word)-2 and not next_will_update:    
-                    updated_counter[(bMergd,orig_word[j+1])]+=count
+                    new_comb = (bMergd,orig_word[j+1])
+                    updated_counter[new_comb]+=count
+                    internal_mapping[new_comb].add(i)
 
             else:
                 new_word.append(orig_word[j])
         
         chunk[i] = (new_word,count)
+
+    del internal_mapping[cmb]
     return updated_counter
 
 def worker(
@@ -113,7 +124,8 @@ def worker(
         commands_queue: Queue, 
         results_queue: Queue
     ):
-
+    internal_mapping: defaultdict[tuple[bytes,bytes], set[int]] = defaultdict() # combination: set of indecies
+    
     while True:
         command,args = commands_queue.get()
 
@@ -122,14 +134,14 @@ def worker(
             assert isinstance(cmb,tuple) and len(cmb) == 2
             assert isinstance(bMergd,bytes)
             
-            updated_counter = merge(chunk,cmb,bMergd)
+            updated_counter = merge(chunk,internal_mapping,cmb,bMergd)
 
             results_queue.put((worker_id,"done",updated_counter))
         elif command == "calculate":
 
-            initial_counter = calc_freq(chunk)
+            res_counter, internal_mapping = calc_freq(chunk)
 
-            results_queue.put((worker_id,"done",initial_counter))
+            results_queue.put((worker_id,"done",res_counter))
         elif command == "stop":
             break
 
@@ -212,7 +224,7 @@ def train_bpe(
 
         return total_counter
 
-    total_counter = get_initial_counter()
+    total_counter:Counter = get_initial_counter() # :defaultdict[tuple[bytes,bytes],int]
     
     try:
         for j in range(num_iter):
@@ -256,5 +268,5 @@ if __name__ == "__main__":
     # vocab, merges = train_bpe("data/fake_datal.txt", 400,["<|endoftext|>"])
     vocab, merges = train_bpe("tests/fixtures/tinystories_sample_5M.txt", 1000,["<|endoftext|>"])
 
-    for merge in merges:
-        print(merge)
+    # for combination in merges:
+    #     print(combination)
