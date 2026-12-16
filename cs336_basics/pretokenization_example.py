@@ -63,7 +63,7 @@ def find_chunk_boundaries(
 
 def calc_freq(chunk:list[list[bytes]]):
     internal_counter = defaultdict(set)
-    res_counter = Counter() # defaultdict(int)
+    res_counter = defaultdict(int)
 
 
     for idx,(word,cnt) in enumerate(chunk):
@@ -76,7 +76,7 @@ def calc_freq(chunk:list[list[bytes]]):
 
 def merge(chunk,internal_mapping:defaultdict,cmb:tuple[bytes,bytes],bMergd:bytes):
 
-    updated_counter = Counter() # defaultdict(int)
+    updated_counter = defaultdict(int)
 
 
     for i in internal_mapping[cmb]:
@@ -216,15 +216,17 @@ def train_bpe(
         for idx in range(num_processes):
             commands_queue[idx].put(("calculate",None))
 
-        total_counter = Counter()
+        total_counter = defaultdict(int)
 
         for idx in range(num_processes):
             _,_,counter = results_queue.get()
-            total_counter.update(counter)
+
+            for entry,val in counter.items():
+                total_counter[entry]+=val
 
         return total_counter
 
-    total_counter:Counter = get_initial_counter() # :defaultdict[tuple[bytes,bytes],int]
+    total_counter:defaultdict[tuple[bytes,bytes],int] = get_initial_counter()
     
     try:
         for j in range(num_iter):
@@ -242,7 +244,9 @@ def train_bpe(
 
             for idx in range(num_processes):
                 _,_,updated_counter = results_queue.get()
-                total_counter+=updated_counter
+                for entry,val in updated_counter.items():
+                    total_counter[entry]+=val
+                    # assert total_counter[entry] >= 0
 
             del total_counter[mxMrg[1]]
 
