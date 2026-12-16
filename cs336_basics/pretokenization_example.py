@@ -4,9 +4,19 @@ import regex as re
 import time
 from collections import defaultdict, Counter
 from multiprocessing import Queue, Process
+import heapdict
+from dataclasses import dataclass
 
 def time_repr():
     return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
+
+@dataclass(order=False)
+class MergePair:
+    count: int = 0
+    pair: tuple[bytes] = ()
+
+    def __lt__(self, other: "MergePair"):
+        return (self.count, self.pair) > (other.count, other.pair)
 
 
 def find_chunk_boundaries(
@@ -212,7 +222,7 @@ def train_bpe(
     
     del total_tokens
 
-    def get_initial_counter():
+    def get_initial_heap():
         for idx in range(num_processes):
             commands_queue[idx].put(("calculate",None))
 
@@ -224,39 +234,37 @@ def train_bpe(
             for entry,val in counter.items():
                 total_counter[entry]+=val
 
-        return total_counter
+        return heapdict.heapdict({cmb:MergePair(cnt,cmb) for cmb,cnt in total_counter.items()})
 
-    total_counter:defaultdict[tuple[bytes,bytes],int] = get_initial_counter()
+    total_state= get_initial_heap()
     
     try:
         for j in range(num_iter):
 
-            
-            mxMrg = max((total_counter[cmb],cmb) for cmb in total_counter) if total_counter else (0,())
-            if mxMrg[0] <= 0:
+            try:
+                mxMrg = total_state.popitem()[0]
+            except KeyError:
                 print("WARNING: no merge found!")
                 break
 
-            bMergd = mxMrg[1][0]+mxMrg[1][1]
+            bMergd = mxMrg[0]+mxMrg[1]
 
             for idx in range(num_processes):
-                commands_queue[idx].put(("merge",(mxMrg[1],bMergd)))
+                commands_queue[idx].put(("merge",(mxMrg,bMergd)))
 
             for idx in range(num_processes):
                 _,_,updated_counter = results_queue.get()
-                for entry,val in updated_counter.items():
-                    total_counter[entry]+=val
-                    # assert total_counter[entry] >= 0
-
-            del total_counter[mxMrg[1]]
+                for entry,cnt in updated_counter.items():
+                    total_state[entry] = MergePair(total_state.get(entry,MergePair()).count + cnt,entry)
+                    # assert total_state[entry] >= 0
 
             # Testing:
             ## filtering: 
-            # new_counter = get_initial_counter()
-            # assert new_counter == total_counter
+            # new_counter = get_initial_heap()
+            # assert new_counter == total_state
 
             vocab[s+j]=bMergd
-            merges.append(mxMrg[1])
+            merges.append(mxMrg)
     finally:
         for idx in range(num_processes):
             commands_queue[idx].put(("stop",None))
