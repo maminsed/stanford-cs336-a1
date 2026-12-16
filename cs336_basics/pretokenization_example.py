@@ -253,7 +253,8 @@ def train_bpe(
         
 
 if __name__ == "__main__":
-    vocab, merges = train_bpe("data/fake_datal.txt", 400,["<|endoftext|>"])
+    # vocab, merges = train_bpe("data/fake_datal.txt", 400,["<|endoftext|>"])
+    vocab, merges = train_bpe("tests/fixtures/tinystories_sample_5M.txt", 1000,["<|endoftext|>"])
 
     for merge in merges:
         print(merge)
