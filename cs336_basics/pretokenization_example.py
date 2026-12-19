@@ -2,6 +2,7 @@ import os
 from typing import BinaryIO
 import regex as re
 import time
+import datetime
 from collections import defaultdict, Counter
 from multiprocessing import Queue, Process
 import heapdict
@@ -9,6 +10,9 @@ from dataclasses import dataclass
 
 def time_repr():
     return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
+
+def log(msg,prio="debug"):
+    print(f"[{datetime.datetime.now()}] {msg}")
 
 @dataclass(order=False)
 class MergePair:
@@ -164,7 +168,7 @@ def train_bpe(
     num_processes = 4 if len(special_tokens) > 0 else 1
     
     start_time = time.perf_counter()
-    print(f"[{time_repr()}] started at")
+    log(f"started",prio="main")
 
     PAT=r"""'(?:[sdmt]|ll|ve|re)| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+"""
     freq_map = defaultdict(int)
@@ -202,7 +206,7 @@ def train_bpe(
     assert num_iter >= 0
 
     merge_start_time = time.perf_counter()
-    print(f"[{time_repr()}] batching done (s): {merge_start_time-start_time}")
+    log(f"batching done (s): {merge_start_time-start_time}",prio="main")
 
     total_tokens = [[] for _ in range(num_processes)]
     for idx,(wrd,cnt) in enumerate(freq_map.items()):
@@ -244,7 +248,7 @@ def train_bpe(
             try:
                 mxMrg = total_state.popitem()[0]
             except KeyError:
-                print("WARNING: no merge found!")
+                log("WARNING: no merge found!",prio="error")
                 break
 
             bMergd = mxMrg[0]+mxMrg[1]
@@ -272,7 +276,7 @@ def train_bpe(
         for idx in range(num_processes):
             workers[idx].join()
     
-    print(f"[{time_repr()}] finished. merging (s): {time.perf_counter()-merge_start_time} total (s): {time.perf_counter()-start_time}")
+    log(f"finished. merging (s): {time.perf_counter()-merge_start_time} total (s): {time.perf_counter()-start_time}", prio="main")
     return vocab, merges
         
 
@@ -280,5 +284,5 @@ if __name__ == "__main__":
     # vocab, merges = train_bpe("data/fake_datal.txt", 400,["<|endoftext|>"])
     vocab, merges = train_bpe("tests/fixtures/tinystories_sample_5M.txt", 1000,["<|endoftext|>"])
 
-    # for combination in merges:
-    #     print(combination)
+    for combination in merges:
+        log(combination)
