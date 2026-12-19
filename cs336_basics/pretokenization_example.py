@@ -12,7 +12,9 @@ def time_repr():
     return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
 
 def log(msg,prio="debug"):
-    print(f"[{datetime.datetime.now()}] {msg}")
+    order = {"debug": 0, "main": 1, "error": 2}
+    if order[prio] > 0:
+        print(f"[{datetime.datetime.now()}] {msg}")
 
 @dataclass(order=False)
 class MergePair:
@@ -88,10 +90,10 @@ def calc_freq(chunk:list[list[bytes]]):
 
     return res_counter, internal_counter
 
-def merge(chunk,internal_mapping:defaultdict,cmb:tuple[bytes,bytes],bMergd:bytes):
+def merge(chunk,internal_mapping:defaultdict,cmb:tuple[bytes,bytes],bMergd:bytes,worker_id:int):
 
     updated_counter = defaultdict(int)
-
+    log(f"{worker_id}: number of mappings to go through: {len(internal_mapping[cmb])}")
 
     for i in internal_mapping[cmb]:
         orig_word,count = chunk[i]
@@ -148,7 +150,7 @@ def worker(
             assert isinstance(cmb,tuple) and len(cmb) == 2
             assert isinstance(bMergd,bytes)
             
-            updated_counter = merge(chunk,internal_mapping,cmb,bMergd)
+            updated_counter = merge(chunk,internal_mapping,cmb,bMergd,worker_id)
 
             results_queue.put((worker_id,"done",updated_counter))
         elif command == "calculate":
@@ -233,7 +235,8 @@ def train_bpe(
         total_counter = defaultdict(int)
 
         for idx in range(num_processes):
-            _,_,counter = results_queue.get()
+            worker_id,_,counter = results_queue.get()
+            log(f"number of unique words in worker {worker_id}: {len(counter)}")
 
             for entry,val in counter.items():
                 total_counter[entry]+=val
@@ -241,9 +244,10 @@ def train_bpe(
         return heapdict.heapdict({cmb:MergePair(cnt,cmb) for cmb,cnt in total_counter.items()})
 
     total_state= get_initial_heap()
-    
+
     try:
         for j in range(num_iter):
+            log(f"number of combinations in {j}th loop: {len(total_state)}")
 
             try:
                 mxMrg = total_state.popitem()[0]
@@ -257,7 +261,9 @@ def train_bpe(
                 commands_queue[idx].put(("merge",(mxMrg,bMergd)))
 
             for idx in range(num_processes):
-                _,_,updated_counter = results_queue.get()
+                worker_id,_,updated_counter = results_queue.get()
+                log(f"number of combinations updated for {worker_id} worker: {len(updated_counter)}")
+                
                 for entry,cnt in updated_counter.items():
                     total_state[entry] = MergePair(total_state.get(entry,MergePair()).count + cnt,entry)
                     # assert total_state[entry] >= 0
@@ -284,5 +290,5 @@ if __name__ == "__main__":
     # vocab, merges = train_bpe("data/fake_datal.txt", 400,["<|endoftext|>"])
     vocab, merges = train_bpe("tests/fixtures/tinystories_sample_5M.txt", 1000,["<|endoftext|>"])
 
-    for combination in merges:
-        log(combination)
+    # for combination in merges:
+    #     log(combination)
