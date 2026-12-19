@@ -250,23 +250,31 @@ def train_bpe(
             log(f"number of combinations in {j}th loop: {len(total_state)}")
 
             try:
-                mxMrg = total_state.popitem()[0]
+                mxMrg,pair = total_state.popitem()
             except KeyError:
                 log("WARNING: no merge found!",prio="error")
                 break
+            if pair.count <= 0:
+                log("WARNING: no merge found!",prio="error")
+                break 
 
             bMergd = mxMrg[0]+mxMrg[1]
 
             for idx in range(num_processes):
                 commands_queue[idx].put(("merge",(mxMrg,bMergd)))
 
+            temp_counter = {}
             for idx in range(num_processes):
                 worker_id,_,updated_counter = results_queue.get()
                 log(f"number of combinations updated for {worker_id} worker: {len(updated_counter)}")
-                
+
                 for entry,cnt in updated_counter.items():
+                    temp_counter[entry] = temp_counter.get(entry,0) + cnt
+                
+            for entry,cnt in temp_counter.items():
+                if entry != mxMrg:
                     total_state[entry] = MergePair(total_state.get(entry,MergePair()).count + cnt,entry)
-                    # assert total_state[entry] >= 0
+                # assert total_state[entry] >= 0
 
             # Testing:
             ## filtering: 
