@@ -3,10 +3,11 @@ from typing import BinaryIO
 import regex as re
 import time
 import datetime
-from collections import defaultdict, Counter
+from collections import defaultdict
 from multiprocessing import Queue, Process
 import heapdict
 from dataclasses import dataclass
+import pickle
 
 def time_repr():
     return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
@@ -167,7 +168,7 @@ def train_bpe(
         special_tokens: list[str],
 )->tuple[dict[int,bytes],list[tuple[bytes, bytes]]]:
     special_tokens = sorted(special_tokens,reverse=True,key=len) # Sort by length
-    num_processes = 4 if len(special_tokens) > 0 else 1
+    num_processes = 2
     
     start_time = time.perf_counter()
     log(f"started",prio="main")
@@ -299,5 +300,11 @@ if __name__ == "__main__":
     # vocab, merges = train_bpe("data/fake_datal.txt", 400,["<|endoftext|>"])
     vocab, merges = train_bpe("data/TinyStoriesV2-GPT4-valid.txt", 800,["<|endoftext|>"])
 
-    # for combination in merges:
-    #     log(combination)
+    SAVE_LOC="tokenizers/"
+    os.makedirs(SAVE_LOC,exist_ok=True)
+
+    with open(f"{SAVE_LOC}/bpe_merges.txt","w") as f:
+        f.write("\n".join([str(a)+" "+str(b) for a,b in merges]))
+
+    with open(f"{SAVE_LOC}/bpe_vocab.txt","wb") as f:
+        pickle.dump(vocab,f,protocol=pickle.HIGHEST_PROTOCOL)
