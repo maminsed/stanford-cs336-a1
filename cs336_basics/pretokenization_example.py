@@ -178,6 +178,8 @@ def train_bpe(
         special_tokens_b = b"|".join([re.escape(t).encode("utf-8") for t in special_tokens])
         boundaries = find_chunk_boundaries(f, num_processes, special_tokens_b)
 
+        log(f"chunk boundaries found: {boundaries}",prio="main")
+
         for start, end in zip(boundaries[:-1],boundaries[1:]):
             f.seek(start)
             chunk = f.read(end - start)
@@ -196,8 +198,7 @@ def train_bpe(
                     continue
 
                 for tok in re.finditer(PAT,cur_chunk):
-                    key = tuple(bytes([b]) for b in tok.group(0).encode("utf-8"))
-                    freq_map[key]+=1
+                    freq_map[tok.group(0)]+=1
     
     vocab = {i:t.encode("utf-8") for i,t in enumerate(special_tokens)}
     s = len(vocab)
@@ -212,7 +213,7 @@ def train_bpe(
 
     total_tokens = [[] for _ in range(num_processes)]
     for idx,(wrd,cnt) in enumerate(freq_map.items()):
-        total_tokens[idx % num_processes].append([wrd,cnt])
+        total_tokens[idx % num_processes].append([tuple(bytes([b]) for b in wrd.encode("utf-8")),cnt])
 
     commands_queue = [Queue() for _ in range(num_processes)]
     results_queue = Queue()
@@ -296,7 +297,7 @@ def train_bpe(
 
 if __name__ == "__main__":
     # vocab, merges = train_bpe("data/fake_datal.txt", 400,["<|endoftext|>"])
-    vocab, merges = train_bpe("tests/fixtures/tinystories_sample_5M.txt", 1000,["<|endoftext|>"])
+    vocab, merges = train_bpe("data/TinyStoriesV2-GPT4-valid.txt", 800,["<|endoftext|>"])
 
     # for combination in merges:
     #     log(combination)
