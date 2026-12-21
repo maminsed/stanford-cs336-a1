@@ -4,7 +4,7 @@ import regex as re
 import time
 import datetime
 from collections import defaultdict
-from multiprocessing import Queue, Process
+from multiprocessing import Pool
 import heapdict
 from dataclasses import dataclass
 import pickle
@@ -78,7 +78,7 @@ def find_chunk_boundaries(
     # Make sure all boundaries are unique, but might be fewer than desired_num_chunks
     return sorted(set(chunk_boundaries))
 
-def calc_freq(chunk:list[list[bytes]]):
+def calc_freq(chunk):
     internal_counter = defaultdict(set)
     res_counter = defaultdict(int)
 
@@ -135,32 +135,30 @@ def merge(chunk,internal_mapping:defaultdict,cmb:tuple[bytes,bytes],bMergd:bytes
     del internal_mapping[cmb]
     return updated_counter
 
-def worker(
-        worker_id: int, 
-        chunk: list[tuple[list[bytes],int]], 
-        commands_queue: Queue, 
-        results_queue: Queue
-    ):
-    internal_mapping: defaultdict[tuple[bytes,bytes], set[int]] = defaultdict() # combination: set of indecies
-    
-    while True:
-        command,args = commands_queue.get()
+PAT=r"""'(?:[sdmt]|ll|ve|re)| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+"""
+def initial_counter(task):
+    file_path,start,end,special_tokens_b = task
+    freq_map = defaultdict(int)
+    with open(file_path,"rb") as f:
+        f.seek(start)
+        chunk = f.read(end - start)
+        
+        prev=0
+        entries = []
+        if special_tokens_b != b"":
+            entries = [(m.start(),m.end()) for m in re.finditer(special_tokens_b,chunk)]
+        entries.append((len(chunk),len(chunk)))
 
-        if command == "merge":
-            cmb,bMergd = args
-            assert isinstance(cmb,tuple) and len(cmb) == 2
-            assert isinstance(bMergd,bytes)
-            
-            updated_counter = merge(chunk,internal_mapping,cmb,bMergd,worker_id)
 
-            results_queue.put((worker_id,"done",updated_counter))
-        elif command == "calculate":
+        for entry in entries:
+            cur_chunk = chunk[prev:entry[0]].decode("utf-8")
+            prev = entry[1]
+            if cur_chunk == "": #EOF
+                continue
 
-            res_counter, internal_mapping = calc_freq(chunk)
-
-            results_queue.put((worker_id,"done",res_counter))
-        elif command == "stop":
-            break
+            for tok in re.finditer(PAT,cur_chunk):
+                freq_map[tok.group(0)]+=1
+    return freq_map
 
 def train_bpe(
         input_path: str,
@@ -168,12 +166,11 @@ def train_bpe(
         special_tokens: list[str],
 )->tuple[dict[int,bytes],list[tuple[bytes, bytes]]]:
     special_tokens = sorted(special_tokens,reverse=True,key=len) # Sort by length
-    num_processes = 2
+    num_processes = 4
     
     start_time = time.perf_counter()
     log(f"started",prio="main")
 
-    PAT=r"""'(?:[sdmt]|ll|ve|re)| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+"""
     freq_map = defaultdict(int)
     with open(input_path, "rb") as f:
         special_tokens_b = b"|".join([re.escape(t).encode("utf-8") for t in special_tokens])
@@ -181,26 +178,16 @@ def train_bpe(
 
         log(f"chunk boundaries found: {boundaries}",prio="main")
 
-        for start, end in zip(boundaries[:-1],boundaries[1:]):
-            f.seek(start)
-            chunk = f.read(end - start)
-            
-            prev=0
-            entries = []
-            if special_tokens_b != b"":
-                entries = [(m.start(),m.end()) for m in re.finditer(special_tokens_b,chunk)]
-            entries.append((len(chunk),len(chunk)))
+    tasks = [
+            (input_path, start, end, special_tokens_b)
+            for start, end in zip(boundaries[:-1], boundaries[1:])
+        ]
 
+    with Pool(processes=len(boundaries)-1) as pool:
+        for nested_map in pool.imap_unordered(initial_counter,tasks):
+            for key,val in nested_map.items():
+                freq_map[key]+=val
 
-            for entry in entries:
-                cur_chunk = chunk[prev:entry[0]].decode("utf-8")
-                prev = entry[1]
-                if cur_chunk == "": #EOF
-                    continue
-
-                for tok in re.finditer(PAT,cur_chunk):
-                    freq_map[tok.group(0)]+=1
-    
     vocab = {i:t.encode("utf-8") for i,t in enumerate(special_tokens)}
     s = len(vocab)
     vocab |= {i+s:bytes([i]) for i in range(256)}
@@ -212,40 +199,15 @@ def train_bpe(
     merge_start_time = time.perf_counter()
     log(f"batching done (s): {merge_start_time-start_time}",prio="main")
 
-    total_tokens = [[] for _ in range(num_processes)]
-    for idx,(wrd,cnt) in enumerate(freq_map.items()):
-        total_tokens[idx % num_processes].append([tuple(bytes([b]) for b in wrd.encode("utf-8")),cnt])
-
-    commands_queue = [Queue() for _ in range(num_processes)]
-    results_queue = Queue()
-
+    total_tokens = [[tuple(bytes([b]) for b in wrd.encode("utf-8")),cnt] for wrd,cnt in freq_map.items()]
     del freq_map
-    workers = [
-        Process(target=worker, args=(idx,total_tokens[idx],commands_queue[idx], results_queue))
-            for idx in range(num_processes)
-        ]
-    
-    for idx in range(num_processes):
-        workers[idx].start()
-    
-    del total_tokens
 
     def get_initial_heap():
-        for idx in range(num_processes):
-            commands_queue[idx].put(("calculate",None))
+        combination_counter, cmb_mapping = calc_freq(total_tokens)
 
-        total_counter = defaultdict(int)
+        return heapdict.heapdict({cmb:MergePair(cnt,cmb) for cmb,cnt in combination_counter.items()}), cmb_mapping
 
-        for idx in range(num_processes):
-            worker_id,_,counter = results_queue.get()
-            log(f"number of unique words in worker {worker_id}: {len(counter)}")
-
-            for entry,val in counter.items():
-                total_counter[entry]+=val
-
-        return heapdict.heapdict({cmb:MergePair(cnt,cmb) for cmb,cnt in total_counter.items()})
-
-    total_state= get_initial_heap()
+    total_state,cmb_mapping= get_initial_heap()
 
     try:
         for j in range(num_iter):
@@ -262,18 +224,12 @@ def train_bpe(
 
             bMergd = mxMrg[0]+mxMrg[1]
 
-            for idx in range(num_processes):
-                commands_queue[idx].put(("merge",(mxMrg,bMergd)))
+            updated_counter = merge(total_tokens,cmb_mapping,mxMrg,bMergd,-1)
+            
+            log(f"number of combinations updated: {len(updated_counter)}")
 
-            temp_counter = {}
-            for idx in range(num_processes):
-                worker_id,_,updated_counter = results_queue.get()
-                log(f"number of combinations updated for {worker_id} worker: {len(updated_counter)}")
 
-                for entry,cnt in updated_counter.items():
-                    temp_counter[entry] = temp_counter.get(entry,0) + cnt
-                
-            for entry,cnt in temp_counter.items():
+            for entry,cnt in updated_counter.items():
                 if entry != mxMrg:
                     total_state[entry] = MergePair(total_state.get(entry,MergePair()).count + cnt,entry)
                 # assert total_state[entry] >= 0
@@ -286,11 +242,7 @@ def train_bpe(
             vocab[s+j]=bMergd
             merges.append(mxMrg)
     finally:
-        for idx in range(num_processes):
-            commands_queue[idx].put(("stop",None))
-
-        for idx in range(num_processes):
-            workers[idx].join()
+        pass
     
     log(f"finished. merging (s): {time.perf_counter()-merge_start_time} total (s): {time.perf_counter()-start_time}", prio="main")
     return vocab, merges
