@@ -137,6 +137,7 @@ def merge(chunk,internal_mapping:defaultdict,cmb:tuple[bytes,bytes],bMergd:bytes
 
 PAT=r"""'(?:[sdmt]|ll|ve|re)| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+"""
 def initial_counter(task):
+    start_time = time.perf_counter()
     file_path,start,end,special_tokens_b = task
     freq_map = defaultdict(int)
     with open(file_path,"rb") as f:
@@ -158,6 +159,7 @@ def initial_counter(task):
 
             for tok in re.finditer(PAT,cur_chunk):
                 freq_map[tok.group(0)]+=1
+    log(f"time inside worker: {time.perf_counter()-start_time} (s)",prio="debug")
     return freq_map
 
 def train_bpe(
@@ -209,42 +211,48 @@ def train_bpe(
 
     total_state,cmb_mapping= get_initial_heap()
 
-    try:
-        for j in range(num_iter):
-            log(f"number of combinations in {j}th loop: {len(total_state)}")
+    total_inner_merged=0
+    total_heap_update=0
+    total_loop_time=0
+    for j in range(num_iter):
+        loop_start_time=time.perf_counter()
+        log(f"number of combinations in {j}th loop: {len(total_state)}")
 
-            try:
-                mxMrg,pair = total_state.popitem()
-            except KeyError:
-                log("WARNING: no merge found!",prio="error")
-                break
-            if pair.count <= 0:
-                log("WARNING: no merge found!",prio="error")
-                break 
+        try:
+            mxMrg,pair = total_state.popitem()
+        except KeyError:
+            log("WARNING: no merge found!",prio="error")
+            break
+        if pair.count <= 0:
+            log("WARNING: no merge found!",prio="error")
+            break 
 
-            bMergd = mxMrg[0]+mxMrg[1]
+        bMergd = mxMrg[0]+mxMrg[1]
 
-            updated_counter = merge(total_tokens,cmb_mapping,mxMrg,bMergd,-1)
-            
-            log(f"number of combinations updated: {len(updated_counter)}")
+        inner_merge_start_time = time.perf_counter()
+        updated_counter = merge(total_tokens,cmb_mapping,mxMrg,bMergd,-1)
+        total_inner_merged+=time.perf_counter()-inner_merge_start_time
+        log(f"number of combinations updated: {len(updated_counter)}")
 
 
-            for entry,cnt in updated_counter.items():
-                if entry != mxMrg:
-                    total_state[entry] = MergePair(total_state.get(entry,MergePair()).count + cnt,entry)
-                # assert total_state[entry] >= 0
+        heap_updated_start_time = time.perf_counter()
+        for entry,cnt in updated_counter.items():
+            if entry != mxMrg:
+                total_state[entry] = MergePair(total_state.get(entry,MergePair()).count + cnt,entry)
+            # assert total_state[entry] >= 0
+        total_heap_update+=time.perf_counter()-heap_updated_start_time
 
-            # Testing:
-            ## filtering: 
-            # new_counter = get_initial_heap()
-            # assert new_counter == total_state
+        # Testing:
+        ## filtering: 
+        # new_counter = get_initial_heap()
+        # assert new_counter == total_state
 
-            vocab[s+j]=bMergd
-            merges.append(mxMrg)
-    finally:
-        pass
-    
-    log(f"finished. merging (s): {time.perf_counter()-merge_start_time} total (s): {time.perf_counter()-start_time}", prio="main")
+        vocab[s+j]=bMergd
+        merges.append(mxMrg)
+        total_loop_time+=time.perf_counter()-loop_start_time
+
+    log(f"finished. merging (s): {time.perf_counter()-merge_start_time:.3f} total (s): {time.perf_counter()-start_time:.3f}", prio="main")
+    log(f"total loop time: {total_loop_time:.3f} (s) - total heap update time: {total_heap_update:.3f} - total inner merge time: {total_inner_merged:.3f}", prio="main")
     return vocab, merges
         
 
