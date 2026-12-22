@@ -140,25 +140,33 @@ def initial_counter(task):
     start_time = time.perf_counter()
     file_path,start,end,special_tokens_b = task
     freq_map = defaultdict(int)
+
+    special_tokens_b = re.compile(special_tokens_b)
+    
+    def find_next(start:int,chunk)->tuple[int,int]:
+        # first occur and finish
+        m = special_tokens_b.search(chunk,pos=start)
+        if m is None:
+            return len(chunk),len(chunk)
+        return m.start(),m.end()
+    
     with open(file_path,"rb") as f:
         f.seek(start)
         chunk = f.read(end - start)
         
-        prev=0
-        entries = []
-        if special_tokens_b != b"":
-            entries = [(m.start(),m.end()) for m in re.finditer(special_tokens_b,chunk)]
-        entries.append((len(chunk),len(chunk)))
+        start=0
 
-
-        for entry in entries:
-            cur_chunk = chunk[prev:entry[0]].decode("utf-8")
-            prev = entry[1]
-            if cur_chunk == "": #EOF
-                continue
-
+        while True:
+            end,nex_start = find_next(start,chunk)
+            cur_chunk = chunk[start:end].decode("utf-8")
+            start = nex_start
+            
             for tok in re.finditer(PAT,cur_chunk):
                 freq_map[tok.group(0)]+=1
+            
+            if start >= len(chunk): #EOF
+                break
+            
     log(f"time inside worker: {time.perf_counter()-start_time} (s)",prio="debug")
     return freq_map
 
