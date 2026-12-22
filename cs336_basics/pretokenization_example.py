@@ -94,7 +94,7 @@ def calc_freq(chunk):
 def merge(chunk,internal_mapping:defaultdict,cmb:tuple[bytes,bytes],bMergd:bytes,worker_id:int):
 
     updated_counter = defaultdict(int)
-    log(f"{worker_id}: number of mappings to go through: {len(internal_mapping[cmb])}")
+    # log(f"{worker_id}: number of mappings to go through: {len(internal_mapping[cmb])}", prio="debug")
 
     for i in internal_mapping[cmb]:
         orig_word,count = chunk[i]
@@ -167,7 +167,7 @@ def initial_counter(task):
             if start >= len(chunk): #EOF
                 break
             
-    log(f"time inside worker: {time.perf_counter()-start_time} (s)",prio="debug")
+    # log(f"time inside worker: {time.perf_counter()-start_time} (s)",prio="debug")
     return freq_map
 
 def train_bpe(
@@ -224,7 +224,7 @@ def train_bpe(
     total_loop_time=0
     for j in range(num_iter):
         loop_start_time=time.perf_counter()
-        log(f"number of combinations in {j}th loop: {len(total_state)}")
+        # log(f"number of combinations in {j}th loop: {len(total_state)}", prio="debug")
 
         try:
             mxMrg,pair = total_state.popitem()
@@ -240,7 +240,7 @@ def train_bpe(
         inner_merge_start_time = time.perf_counter()
         updated_counter = merge(total_tokens,cmb_mapping,mxMrg,bMergd,-1)
         total_inner_merged+=time.perf_counter()-inner_merge_start_time
-        log(f"number of combinations updated: {len(updated_counter)}")
+        # log(f"number of combinations updated: {len(updated_counter)}", prio="debug")
 
 
         heap_updated_start_time = time.perf_counter()
@@ -266,9 +266,9 @@ def train_bpe(
 
 if __name__ == "__main__":
     # vocab, merges = train_bpe("data/fake_datal.txt", 400,["<|endoftext|>"])
-    vocab, merges = train_bpe("data/TinyStoriesV2-GPT4-valid.txt", 800,["<|endoftext|>"])
+    vocab, merges = train_bpe("data/TinyStoriesV2-GPT4-train.txt", 10000,["<|endoftext|>"])
 
-    SAVE_LOC="tokenizers/"
+    SAVE_LOC="tokenizers/TinyStoriesTrain10k/"
     os.makedirs(SAVE_LOC,exist_ok=True)
 
     with open(f"{SAVE_LOC}/bpe_merges.txt","w") as f:

@@ -1,0 +1,5 @@
+[2026-12-22 01:23:52.762970] started
+[2026-12-22 01:23:52.778860] chunk boundaries found: [0, 556938507, 1113876594, 1670815354, 2227753162]
+[2026-12-22 01:25:15.492890] batching done (s): 82.72436630004086
+[2026-12-22 01:25:17.766120] finished. merging (s): 2.276 total (s): 85.001
+[2026-12-22 01:25:17.766120] total loop time: 2.125 (s) - total heap update time: 1.179 - total inner merge time: 0.835
