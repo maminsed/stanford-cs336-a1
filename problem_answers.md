@@ -20,3 +20,17 @@ b. The part that took the longest was pretokenization as kinda expected because 
 
 
 ### Problem: train_bpe_expts_owt
+
+a. The results are in [tokenizers/OWT32k/](tokenizers/OWT32k/). It took 21 minutes and memory consumption was not calculated. the top 7 longest tokens in the vocabulary are: 
+
+1. 64 `ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ`
+2. 64 `----------------------------------------------------------------`
+3. 48 `————————————————`
+4. 32 `ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ`
+5. 32 `________________________________`
+6. 32 `================================`
+7. 32 `................................`
+
+It also makes sense for the longest ones to be kinda trash because owt is a web dataset and theres all kinda mistakes in web datasets. so it makes sense for large ones to be meaningless. This time however, the majority of time went into merging.
+
+b. the two tokenizers are similar in the way that they initially start merging toward `the` (it's in their first 5 merges for both). Moreover, the fact that OWT's training data is the internet and TinyStories is a bit more curated there are more noisy tokens in the OWT training data (such as the top 7). Moreover, both tokenizers have tokens for things that could be more meaningful if broken down: e.g. uncomfortable = un + comfortable in tinystories and unconstitutional = un + constitutional in owt (personal thought).
