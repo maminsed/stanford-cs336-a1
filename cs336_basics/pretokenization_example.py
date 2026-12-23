@@ -266,9 +266,10 @@ def train_bpe(
 
 if __name__ == "__main__":
     # vocab, merges = train_bpe("data/fake_datal.txt", 400,["<|endoftext|>"])
-    vocab, merges = train_bpe("data/TinyStoriesV2-GPT4-train.txt", 10000,["<|endoftext|>"])
+    # vocab, merges = train_bpe("data/TinyStoriesV2-GPT4-train.txt", 10000,["<|endoftext|>"])
+    vocab, merges = train_bpe("data/owt_train.txt", 32000,["<|endoftext|>"])
 
-    SAVE_LOC="tokenizers/TinyStoriesTrain10k/"
+    SAVE_LOC="tokenizers/OWT10k/"
     os.makedirs(SAVE_LOC,exist_ok=True)
 
     with open(f"{SAVE_LOC}/bpe_merges.txt","w") as f:
