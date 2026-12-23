@@ -269,11 +269,11 @@ if __name__ == "__main__":
     # vocab, merges = train_bpe("data/TinyStoriesV2-GPT4-train.txt", 10000,["<|endoftext|>"])
     vocab, merges = train_bpe("data/owt_train.txt", 32000,["<|endoftext|>"])
 
-    SAVE_LOC="tokenizers/OWT10k/"
+    SAVE_LOC="tokenizers/OWT32k/"
     os.makedirs(SAVE_LOC,exist_ok=True)
 
-    with open(f"{SAVE_LOC}/bpe_merges.txt","w") as f:
-        f.write("\n".join([str(a)+" "+str(b) for a,b in merges]))
+    with open(f"{SAVE_LOC}/bpe_merges.pkl","wb") as f:
+        pickle.dump(merges,f,protocol=pickle.HIGHEST_PROTOCOL)
 
-    with open(f"{SAVE_LOC}/bpe_vocab.txt","wb") as f:
+    with open(f"{SAVE_LOC}/bpe_vocab.pkl","wb") as f:
         pickle.dump(vocab,f,protocol=pickle.HIGHEST_PROTOCOL)
