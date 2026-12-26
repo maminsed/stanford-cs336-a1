@@ -9,6 +9,8 @@ import heapdict
 from dataclasses import dataclass
 import pickle
 
+PAT=r"""'(?:[sdmt]|ll|ve|re)| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+"""
+
 def time_repr():
     return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
 
@@ -135,7 +137,7 @@ def merge(chunk,internal_mapping:defaultdict,cmb:tuple[bytes,bytes],bMergd:bytes
     del internal_mapping[cmb]
     return updated_counter
 
-PAT=r"""'(?:[sdmt]|ll|ve|re)| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+"""
+
 def initial_counter(task):
     start_time = time.perf_counter()
     file_path,start,end,special_tokens_b = task
